@@ -1,0 +1,410 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { Plane, Hotel, MapPin, Clock, Calendar, Plus, Link as LinkIcon, Info, Utensils, Activity, Trash2, Users, Edit2 } from 'lucide-react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, addDoc, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
+
+// Firebase Setup
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+const initialEvents = [
+  { type: 'flight', title: 'Flight to Mexico (OSL - MEX)', location: 'Oslo (OSL)', date: '2026-06-18', time: '11:40', endTime: '16:05', notes: '', link: '' },
+  { type: 'hotel', title: 'Don Jacinto Stay&Sip', location: 'Mexico City', date: '2026-06-18', time: '15:00', endDate: '2026-06-21', notes: 'Plass til 6 pers (i teorien).', link: 'https://no.hotels.com/ho640685888/don-jacinto-stay-sip-mexico-by-mexico' },
+  { type: 'hotel', title: 'Casa Panuco', location: 'Mexico City', date: '2026-06-21', time: '15:00', endDate: '2026-06-25', notes: 'Sjekk tidlig innsjekk?', link: 'https://no.hotels.com/ho1619968000/casa-panuco-mexico-by-mexico' },
+  { type: 'flight', title: 'Flight to Guadalajara (NLU - GDL)', location: 'Santa Lucia (NLU)', date: '2026-06-25', time: '17:15', endTime: '18:35', notes: 'OBS - NLU ikke MEX', link: '' },
+  { type: 'hotel', title: 'Hotel Real de Castilla', location: 'Guadalajara', date: '2026-06-25', time: '19:30', endDate: '2026-06-28', notes: 'Betaler på hotellet. (Standard check-in 13:00)', link: 'https://no.hotels.com/trips/egti-61R-K3K-4252/details' },
+  { type: 'flight', title: 'Flight to Cancun (GDL - CUN)', location: 'Guadalajara (GDL)', date: '2026-06-28', time: '14:26', endTime: '18:14', notes: '', link: '' },
+  { type: 'hotel', title: 'Hotel Casa Bárbara', location: 'Holbox', date: '2026-06-28', time: '19:30', endDate: '2026-07-02', notes: 'Betaler noe (100kr pp på hotellet).', link: 'https://no.hotels.com/ho356598/hotel-casa-barbara-isla-holbox-mexico' },
+  { type: 'hotel', title: 'Airbnb Bali 4BR Villa', location: 'Tulum', date: '2026-07-02', time: '15:00', endDate: '2026-07-05', notes: '', link: 'https://www.booking.com/hotel/mx/bali-4br-villa-w-pool-rooftop-jacuzzi-and-bbq.no.html' },
+  { type: 'flight', title: 'Flight Home (CUN - OSL)', location: 'Cancun (CUN)', date: '2026-07-05', time: '20:40', endTime: '16:40 (+1)', notes: '2-man trip.', link: '' }
+];
+
+export default function App() {
+  const [events, setEvents] = useState([]);
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+  
+  const [editingNoteId, setEditingNoteId] = useState(null);
+  const [editingNoteText, setEditingNoteText] = useState('');
+  
+  const [formData, setFormData] = useState({
+    title: '',
+    type: 'activity',
+    date: '2026-06-18',
+    time: '12:00',
+    location: '',
+    notes: '',
+  });
+
+  const handleInputChange = (e) => {
+    const { name, value } = e.target;
+    setFormData(prev => ({ ...prev, [name]: value }));
+  };
+
+  useEffect(() => {
+    const initAuth = async () => {
+      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        await signInWithCustomToken(auth, __initial_auth_token);
+      } else {
+        await signInAnonymously(auth);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const eventsRef = collection(db, 'artifacts', appId, 'public', 'data', 'events');
+    
+    const unsubscribe = onSnapshot(eventsRef, (snapshot) => {
+      const fetchedEvents = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      
+      if (fetchedEvents.length === 0 && !window.__seeded) {
+        window.__seeded = true;
+        // Seed database with initial events on first ever load
+        initialEvents.forEach(event => {
+          addDoc(eventsRef, event);
+        });
+      } else {
+        setEvents(fetchedEvents);
+        setLoading(false);
+      }
+    }, (error) => {
+      console.error("Firestore error:", error);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  const handleAddEvent = async (e) => {
+    e.preventDefault();
+    if (!user) return;
+    
+    const eventsRef = collection(db, 'artifacts', appId, 'public', 'data', 'events');
+    await addDoc(eventsRef, formData);
+    
+    setFormData({
+      title: '',
+      type: 'activity',
+      date: formData.date,
+      time: '12:00',
+      location: '',
+      notes: '',
+    });
+  };
+
+  const handleDeleteEvent = async (id) => {
+    if (!user) return;
+    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'events', id));
+  };
+
+  const handleUpdateNote = async (id) => {
+    if (!user) return;
+    const eventRef = doc(db, 'artifacts', appId, 'public', 'data', 'events', id);
+    await updateDoc(eventRef, { notes: editingNoteText });
+    setEditingNoteId(null);
+  };
+
+  const getIconForType = (type) => {
+    switch(type) {
+      case 'flight': return <Plane className="w-5 h-5 text-blue-600" />;
+      case 'hotel': return <Hotel className="w-5 h-5 text-indigo-600" />;
+      case 'dining': return <Utensils className="w-5 h-5 text-orange-600" />;
+      case 'activity':
+      default: return <Activity className="w-5 h-5 text-emerald-600" />;
+    }
+  };
+
+  const getColorForType = (type) => {
+    switch(type) {
+      case 'flight': return 'bg-blue-100 border-blue-200';
+      case 'hotel': return 'bg-indigo-100 border-indigo-200';
+      case 'dining': return 'bg-orange-100 border-orange-200';
+      case 'activity':
+      default: return 'bg-emerald-100 border-emerald-200';
+    }
+  };
+
+  // Sort chronologically and group by date
+  const groupedEvents = useMemo(() => {
+    const sorted = [...events].sort((a, b) => {
+      const dateA = new Date(`${a.date}T${a.time}`);
+      const dateB = new Date(`${b.date}T${b.time}`);
+      return dateA - dateB;
+    });
+
+    const groups = {};
+    sorted.forEach(event => {
+      if (!groups[event.date]) {
+        groups[event.date] = [];
+      }
+      groups[event.date].push(event);
+    });
+
+    return groups;
+  }, [events]);
+
+  const formatDateLabel = (dateString) => {
+    const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+    return new Date(dateString).toLocaleDateString('en-US', options);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans pb-20">
+      {/* Header */}
+      <header className="bg-gradient-to-r from-teal-600 to-emerald-700 text-white py-12 px-6 shadow-md relative">
+        <div className="max-w-5xl mx-auto">
+          <div className="flex justify-between items-start">
+            <div>
+              <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight mb-2">Mexico Trip 2026</h1>
+              <p className="text-teal-100 text-lg flex items-center gap-2">
+                <Calendar className="w-5 h-5" /> June 18 - July 5, 2026
+              </p>
+            </div>
+            <div className="bg-white/20 px-3 py-1.5 rounded-full flex items-center gap-2 text-sm font-medium border border-white/30 backdrop-blur-sm shadow-sm">
+              <Users className="w-4 h-4" /> Live Shared Group
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          
+          {/* Timeline Section */}
+          <div className="lg:col-span-2 space-y-12">
+            {loading ? (
+              <div className="flex flex-col items-center justify-center h-48 text-slate-400">
+                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-600 mb-4"></div>
+                 <p>Loading itinerary...</p>
+              </div>
+            ) : Object.keys(groupedEvents).map((date) => (
+              <div key={date} className="relative">
+                {/* Date Header */}
+                <div className="sticky top-0 z-10 bg-slate-50 py-3 mb-6 border-b-2 border-slate-200">
+                  <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                    <Calendar className="w-6 h-6 text-teal-600" />
+                    {formatDateLabel(date)}
+                  </h2>
+                </div>
+
+                {/* Timeline Line */}
+                <div className="absolute left-[39px] sm:left-[89px] top-16 bottom-0 w-0.5 bg-slate-200 z-0"></div>
+
+                <div className="space-y-6">
+                  {groupedEvents[date].map((event) => (
+                    <div key={event.id} className="relative z-10 flex items-start gap-4 sm:gap-6">
+                      
+                      {/* Time (Hidden on very small screens, integrated into card instead) */}
+                      <div className="hidden sm:block w-16 pt-3 text-right">
+                        <span className="font-bold text-slate-700">{event.time}</span>
+                      </div>
+
+                      {/* Icon */}
+                      <div className={`w-12 h-12 rounded-full border-4 border-slate-50 flex items-center justify-center flex-shrink-0 shadow-sm ${getColorForType(event.type)}`}>
+                        {getIconForType(event.type)}
+                      </div>
+
+                      {/* Card Content */}
+                      <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-100 p-5 hover:shadow-md transition-shadow">
+                        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start mb-2">
+                          <div>
+                            <span className="sm:hidden font-bold text-teal-600 mr-2">{event.time}</span>
+                            <h3 className="text-lg font-bold text-slate-900 inline-block">{event.title}</h3>
+                          </div>
+                          <div className="flex items-center gap-2 mt-2 sm:mt-0">
+                            {event.endTime && (
+                              <span className="text-sm font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded inline-block">
+                                Ends: {event.endTime}
+                              </span>
+                            )}
+                            {event.endDate && (
+                              <span className="text-sm font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded inline-block">
+                                Check-out: {event.endDate}
+                              </span>
+                            )}
+                            <button 
+                              onClick={() => handleDeleteEvent(event.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded transition-colors ml-2"
+                              title="Delete Event"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {event.location && (
+                          <div className="flex items-center text-slate-600 mb-3 text-sm">
+                            <MapPin className="w-4 h-4 mr-1 flex-shrink-0" />
+                            <span>{event.location}</span>
+                          </div>
+                        )}
+
+                        <div className="bg-slate-50 rounded-lg p-3 text-sm text-slate-700 border border-slate-100 group relative">
+                          <div className="flex items-start gap-2">
+                            <Info className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
+                            {editingNoteId === event.id ? (
+                              <div className="flex-1 flex flex-col gap-2">
+                                <textarea
+                                  value={editingNoteText}
+                                  onChange={(e) => setEditingNoteText(e.target.value)}
+                                  className="w-full p-2 text-sm border rounded focus:ring-2 focus:ring-teal-500 outline-none resize-y"
+                                  rows="2"
+                                  autoFocus
+                                  placeholder="Add a note..."
+                                />
+                                <div className="flex justify-end gap-2 mt-1">
+                                  <button onClick={() => setEditingNoteId(null)} className="px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-200 rounded transition-colors">Cancel</button>
+                                  <button onClick={() => handleUpdateNote(event.id)} className="px-3 py-1 text-xs font-medium bg-teal-600 text-white rounded hover:bg-teal-700 transition-colors">Save Note</button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex-1 flex justify-between items-start">
+                                <p className="whitespace-pre-wrap flex-1">{event.notes || <span className="text-slate-400 italic">No notes</span>}</p>
+                                <button
+                                  onClick={() => {
+                                    setEditingNoteId(event.id);
+                                    setEditingNoteText(event.notes || '');
+                                  }}
+                                  className="p-1.5 text-slate-400 hover:text-teal-600 hover:bg-teal-50 rounded opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity ml-2 flex-shrink-0"
+                                  title="Edit Notes"
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {event.link && (
+                          <div className="mt-4">
+                            <a 
+                              href={event.link} 
+                              target="_blank" 
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center text-sm font-medium text-teal-600 hover:text-teal-700 hover:underline"
+                            >
+                              <LinkIcon className="w-4 h-4 mr-1" />
+                              View Booking / Location
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Add Event Form Sidebar */}
+          <div className="lg:col-span-1">
+            <div className="bg-white rounded-2xl shadow-lg border border-slate-100 p-6 sticky top-6">
+              <h3 className="text-xl font-bold text-slate-800 mb-6 flex items-center gap-2">
+                <Plus className="w-5 h-5 bg-teal-100 text-teal-600 rounded-full" />
+                Add New Event
+              </h3>
+
+              <form onSubmit={handleAddEvent} className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Title</label>
+                  <input
+                    required
+                    type="text"
+                    name="title"
+                    value={formData.title}
+                    onChange={handleInputChange}
+                    placeholder="e.g. Football match, Dinner..."
+                    className="w-full px-4 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none transition-colors"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Date</label>
+                    <input
+                      required
+                      type="date"
+                      name="date"
+                      min="2026-06-18"
+                      max="2026-07-06"
+                      value={formData.date}
+                      onChange={handleInputChange}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Time</label>
+                    <input
+                      required
+                      type="time"
+                      name="time"
+                      value={formData.time}
+                      onChange={handleInputChange}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Type</label>
+                  <select
+                    name="type"
+                    value={formData.type}
+                    onChange={handleInputChange}
+                    className="w-full px-4 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none"
+                  >
+                    <option value="activity">Activity / Sightseeing</option>
+                    <option value="dining">Restaurant / Bar</option>
+                    <option value="flight">Flight / Transit</option>
+                    <option value="hotel">Accommodation</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Location</label>
+                  <input
+                    type="text"
+                    name="location"
+                    value={formData.location}
+                    onChange={handleInputChange}
+                    placeholder="e.g. Estadio Azteca"
+                    className="w-full px-4 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Notes / Details</label>
+                  <textarea
+                    name="notes"
+                    value={formData.notes}
+                    onChange={handleInputChange}
+                    placeholder="Tickets, meeting point, etc..."
+                    rows={3}
+                    className="w-full px-4 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-teal-500 outline-none resize-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full bg-teal-600 hover:bg-teal-700 text-white font-bold py-3 px-4 rounded-lg transition-colors flex justify-center items-center gap-2 mt-2"
+                >
+                  <Plus className="w-5 h-5" />
+                  Add to Itinerary
+                </button>
+              </form>
+            </div>
+          </div>
+          
+        </div>
+      </main>
+    </div>
+  );
+}
